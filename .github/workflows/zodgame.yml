@@ -1,14 +1,12 @@
-name: zodgame
-
 on:
   schedule:
-  - cron: "0 0 * * *"
-  
+  # UTC 20:10 = 北京时间 04:10。GitHub 实际执行普遍延迟 5~6 小时，
+  # 配合下面的等待步骤，保证在 09:00 之后签到。
+  - cron: "10 20 * * *"
   push:
     branches: [ main ]
   pull_request:
     branches: [ main ]
-    
   workflow_dispatch:
 jobs:
   build:
@@ -22,6 +20,19 @@ jobs:
     - name: Install requirements
       run: |
         pip3 install -r ./zodgame/requirements.txt
+    - name: Wait until 09:00 Beijing
+      shell: python
+      run: |
+        import datetime, time
+        tz = datetime.timezone(datetime.timedelta(hours=8))
+        now = datetime.datetime.now(tz)
+        target = now.replace(hour=9, minute=0, second=0, microsecond=0)
+        wait = (target - now).total_seconds()
+        if 0 < wait <= 18000:
+            print(f"当前北京时间 {now:%H:%M}，等待 {int(wait)} 秒到 09:00")
+            time.sleep(wait)
+        else:
+            print(f"当前北京时间 {now:%H:%M}，直接执行")
     - name: Run
       env:
         DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
