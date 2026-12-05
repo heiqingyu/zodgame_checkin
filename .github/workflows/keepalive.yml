@@ -2,15 +2,35 @@ name: Keepalive
 
 on:
   schedule:
-    - cron: "0 0 1 * *"        # 每月1号 UTC 0点
+    - cron: "0 0 1 * *"        # 每月1号 UTC 0点（北京 08:00）
   workflow_dispatch:            # 保留手动触发，方便测试
 
 permissions:
-  actions: write                # API 方式需要这个，不是 contents: write
+  actions: write                # liskin/gh-workflow-keepalive 重启用 workflow 需要
+  contents: write               # 产生保活 commit 需要
 
 jobs:
   keepalive:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      # 1) 原有：API 方式重新启用仓库内所有 workflow
       - uses: liskin/gh-workflow-keepalive@v1
+
+      # 2) 新增：每月产生一个 commit，构成 repository activity，彻底避开 60 天冻结
+      - name: Create keep-alive commit
+        run: |
+          set -euo pipefail
+          now=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          echo "Keepalive at $now" > .github/KEEP_ALIVE.md
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/KEEP_ALIVE.md
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            # [skip ci] 防止保活 commit 触发 zodgame.yml 的 push 签到
+            git commit -m "chore: keep-alive $now [skip ci]"
+            git push
+          fi
