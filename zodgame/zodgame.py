@@ -19,6 +19,51 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.common.by import By
 
 
+RUN_INFO = {
+    'points_before': None,
+    'points_after': None,
+    'checkin': '',
+    'tasks_ok': 0,
+    'tasks_total': 0,
+}
+
+
+def read_points(driver):
+    """读取任务页当前点币积分，返回整数；读取失败返回 None。"""
+    try:
+        driver.get("https://zodgame.xyz/plugin.php?id=jnbux")
+        WebDriverWait(driver, 240).until(lambda x: x.title != "Just a moment...")
+        el = driver.find_element(By.XPATH, '//li[contains(text(), "点币: ")]')
+        text = el.get_attribute("textContent") or ""
+        m = re.search(r'点币:\s*(\d+)', text)
+        return int(m.group(1)) if m else None
+    except Exception:
+        return None
+
+
+def points_change_section():
+    """积分有变化时生成钉钉 markdown 段落，无变化返回空串。"""
+    before = RUN_INFO.get('points_before')
+    after = RUN_INFO.get('points_after')
+    if before is None or after is None or before == after:
+        return ''
+    delta = after - before
+    sign = '+' if delta > 0 else '-'
+    triggers = []
+    if RUN_INFO.get('checkin'):
+        triggers.append('每日签到')
+    if RUN_INFO.get('tasks_total'):
+        triggers.append(f"广告任务 {RUN_INFO['tasks_ok']}/{RUN_INFO['tasks_total']}")
+    trigger_text = '、'.join(triggers) if triggers else '未知'
+    return (
+        f"\n\n### 积分变化\n\n"
+        f"- 变化前：{before}\n"
+        f"- 变化后：{after}\n"
+        f"- 变化值：{sign}{abs(delta)}\n"
+        f"- 触发任务：{trigger_text}"
+    )
+
+
 def send_dingtalk_notification(webhook, secret, message):
     """发送钉钉机器人通知（支持加签）"""
     timestamp = str(round(time.time() * 1000))
@@ -73,6 +118,7 @@ def zodgame_checkin(driver, formhash):
     match = re.search('<div class="c">\r\n(.*?)</div>\r\n', resp["response"], re.S)
     message = match[1] if match is not None else "签到失败"
     print(f"【签到】{message}")
+    RUN_INFO['checkin'] = message
     return "恭喜你签到成功!" in message or "您今日已经签到，请明天再来" in message
 
 
@@ -92,8 +138,11 @@ def zodgame_task(driver, formhash):
             WebDriverWait(driver, 240).until(
                 lambda x: x.title != "Just a moment..."
             )
-            reward = driver.find_element(By.XPATH, '//li[contains(text(), "点币: ")]').get_attribute("textContent")[:-2]
-            print(f"【Log】{reward}")
+            text = driver.find_element(By.XPATH, '//li[contains(text(), "点币: ")]').get_attribute("textContent")
+            print(f"【Log】{text[:-2]}")
+            m = re.search(r'点币:\s*(\d+)', text)
+            if m:
+                RUN_INFO['points_after'] = int(m.group(1))
         except:
             pass
 
@@ -209,6 +258,10 @@ def zodgame(cookie_string):
         raise AssertionError("Login fails. Please check your cookie.")
         
     formhash = driver.find_element(By.XPATH, '//input[@name="formhash"]').get_attribute('value')
+
+    # 签到前先记录积分，用于变化推送（读取失败则 RUN_INFO 保持 None，通知里自动忽略）
+    RUN_INFO['points_before'] = read_points(driver)
+
     assert zodgame_checkin(driver, formhash) and zodgame_task(driver, formhash), "Checkin failed or task failed."
 
     driver.close()
@@ -243,6 +296,8 @@ if __name__ == "__main__":
             f"- 时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
             f"- 状态: 成功"
         )
+        # 积分有增减时附加变化明细；无变化或读取失败时不附加
+        message += points_change_section()
         try:
             send_dingtalk_notification(dingtalk_webhook, dingtalk_secret, message)
         except Exception as e:
