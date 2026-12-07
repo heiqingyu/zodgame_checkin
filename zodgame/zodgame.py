@@ -10,9 +10,41 @@ import hashlib
 import base64
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer,encoding='utf-8')
+
+# 钉钉每日去重状态文件（放仓库根，由 workflow 在每次运行后提交回仓库，
+# 这样 GitHub Actions 下次全新 checkout 时能读到上一次的推送日期）。
+# 用户要求：无论成功还是失败，每天只推送一次，故成功/失败共用这一个状态文件。
+NOTIFY_STATE_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), '.notify_last'
+)
+
+
+def beijing_now():
+    """返回北京时间 datetime（带时区）。"""
+    return datetime.now(timezone(timedelta(hours=8)))
+
+
+def already_notified_today():
+    try:
+        with open(NOTIFY_STATE_FILE, encoding='utf-8') as f:
+            last = f.read().strip()
+        if last == beijing_now().strftime('%Y-%m-%d'):
+            print(f"【通知】今日（{last}）已推送过，跳过重复推送")
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def mark_notified_today():
+    try:
+        with open(NOTIFY_STATE_FILE, 'w', encoding='utf-8') as f:
+            f.write(beijing_now().strftime('%Y-%m-%d'))
+    except OSError as e:
+        print(f"【通知】写入去重状态失败: {e}")
 
 import undetected_chromedriver as uc
 from selenium.webdriver.support.ui import WebDriverWait
@@ -65,7 +97,9 @@ def points_change_section():
 
 
 def send_dingtalk_notification(webhook, secret, message):
-    """发送钉钉机器人通知（支持加签）"""
+    """发送钉钉机器人通知（支持加签），每天只推送一次。"""
+    if already_notified_today():
+        return
     timestamp = str(round(time.time() * 1000))
 
     if secret:
@@ -95,6 +129,7 @@ def send_dingtalk_notification(webhook, secret, message):
     result = json.loads(resp.read().decode("utf-8"))
     if result.get("errcode") == 0:
         print("【通知】钉钉通知发送成功。")
+        mark_notified_today()
     else:
         print(f"【通知】钉钉通知发送失败: {result}")
 
@@ -280,7 +315,7 @@ if __name__ == "__main__":
         if dingtalk_webhook:
             message = (
                 f"### ZodGame 签到任务执行失败\n\n"
-                f"- 时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                f"- 时间: {beijing_now().strftime('%Y-%m-%d %H:%M:%S')}（北京时间）\n"
                 f"- 状态: 失败\n"
                 f"- 错误: {e}"
             )
@@ -293,7 +328,7 @@ if __name__ == "__main__":
     if dingtalk_webhook:
         message = (
             f"### ZodGame 签到任务执行成功\n\n"
-            f"- 时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f"- 时间: {beijing_now().strftime('%Y-%m-%d %H:%M:%S')}（北京时间）\n"
             f"- 状态: 成功"
         )
         # 积分有增减时附加变化明细；无变化或读取失败时不附加

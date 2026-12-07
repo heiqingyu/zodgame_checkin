@@ -12,6 +12,11 @@ on:
     branches: [ main ]
 
   workflow_dispatch:
+
+# 钉钉每日去重状态文件需提交回仓库，才能跨全新 checkout 生效
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: windows-latest
@@ -42,4 +47,22 @@ jobs:
         DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
       run: |
         python3 ./zodgame/zodgame.py "${{secrets.ZODGAME_COOKIE}}"
+
+    # 把钉钉推送日期提交回仓库，保证下次全新 checkout 时能读到（每天只推一次）。
+    # 失败也要提交（Run 步骤失败时本步仍需执行），故 if: always()。
+    - name: Persist notify state
+      if: always()
+      shell: pwsh
+      run: |
+        if (Test-Path .notify_last) {
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .notify_last
+          if (-not (git diff --cached --quiet)) {
+            # [skip ci] 防止本次提交再次触发 push 签到
+            git commit -m "chore: mark dingtalk notified [skip ci]"
+            git push
+          }
+        }
+
     - uses: liskin/gh-workflow-keepalive@main
