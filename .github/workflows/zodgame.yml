@@ -13,9 +13,12 @@ on:
 
   workflow_dispatch:
 
-# 钉钉每日去重状态文件需提交回仓库，才能跨全新 checkout 生效
+# contents: write → 提交 .notify_last 去重状态；
+# actions: write  → liskin/gh-workflow-keepalive 调用 gh api PUT enable 需要此权限
+# 注意：一旦显式声明 permissions，未列出的权限全部降为 none，必须把两项都写上
 permissions:
   contents: write
+  actions: write
 
 jobs:
   build:
